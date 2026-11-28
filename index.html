@@ -611,13 +611,21 @@ fetch('https://raw.githubusercontent.com/chauhuynh0104/chauhuynh0104.txt/refs/he
 <input id="showMoreSuggestionsCheckbox" type="checkbox"/> 
         Hiển thị 6 khung giờ gợi ý         
     </label>
-
 <label style="margin-right: 10px;">
-<input id="showDoctorCheckbox" type="checkbox"/> 
-        Hiển thị Bác sĩ chỉ định
-    </label><label>
   <input id="showHerbErrorDaysCheckbox" type="checkbox"checked/>
-  Chỉ hiển thị ngày sắc thuốc lỗi
+  Sắc thuốc lỗi
+</label>
+<label style="margin-right: 10px;">
+<input id="showDoctorCheckbox" type="checkbox"checked/> 
+        Bác sĩ chỉ định
+    </label>
+<label style="margin-left: 10px;">
+  <input id="filterChauCheckbox" type="checkbox"checked/>
+  Bác sĩ Châu
+</label>
+<label style="margin-left: 10px;">
+  <input id="filterPhuongCheckbox" type="checkbox"checked/>
+  NHP
 </label>
 <br/><br/>
 <button class="btn" id="analyzeBtn">Kiểm Tra</button>
@@ -839,6 +847,7 @@ document.getElementById('fileInput').addEventListener('change', function () {
   <div id="dateMismatchLog"></div>
 </div>
 <br/>
+<div style="display:none;">
 <!-- BẢNG BÁC SĨ CHỈ ĐỊNH KHÔNG HỢP LỆ -->
 <div id="invalidDoctorSection" style="display:none;">
   <br/>
@@ -851,7 +860,7 @@ document.getElementById('fileInput').addEventListener('change', function () {
     </select>
   </div>
 
-  <div id="invalidDoctorLog"></div>
+  <div id="invalidDoctorLog"style="display:none;"></div>
 </div>
 <br/>
 <!-- BẢNG BÁC SỸ CHỈ ĐỊNH KHÁC THỦ THUẬT CHÍNH -->
@@ -865,7 +874,8 @@ document.getElementById('fileInput').addEventListener('change', function () {
   </select>
 </div>
 
-  <div id="doctorProcedureMismatchLog"></div>
+  <div id="doctorProcedureMismatchLog"style="display:none;"></div>
+</div>
 </div>
 <br/>
 
@@ -1760,14 +1770,71 @@ let isConflict = true;
                             current.conflictReason = `${prev.procedure}<br>• Bệnh nhân: ${prev.patientName}<br>• Ngày: ${prev.date}<br>• Thời gian: ${prev.displayStart}-${prev.displayEnd}`;
 
                             prev.conflict = true;
-                            if (!prev.conflictReason.includes(current.procedure)) {
-                                prev.conflictReason += (prev.conflictReason ? '<br><br>' : '') + 
-                                    ` ${current.procedure}<br>• Bệnh nhân: ${current.patientName}<br>• Ngày: ${current.date}<br>• Thời gian: ${current.displayStart}-${current.displayEnd}`;
-                            }
+                           const currentInfo = ` ${current.procedure}<br>• Bệnh nhân: ${current.patientName}<br>• Ngày: ${current.date}<br>• Thời gian: ${current.displayStart}-${current.displayEnd}`;
+if (!prev.conflictReason.includes(currentInfo)) {
+    prev.conflictReason += (prev.conflictReason ? '<br><br>' : '') + currentInfo;
+}
                         }
                     }
                 }
             });
+			
+			
+			
+			// === Kiểm tra trùng giờ theo BỆNH NHÂN khi có kỹ thuật "toàn thời gian" (không có prep) ===
+            const patientGroups = {};
+            procedures.forEach(proc => {
+                const pid = (proc.patientId && proc.patientId !== 'Không có') ? proc.patientId : proc.patientName;
+                const key = `${pid}_${proc.date}`;
+                if (!patientGroups[key]) {
+                    patientGroups[key] = [];
+                }
+                patientGroups[key].push(proc);
+            });
+
+            Object.values(patientGroups).forEach(group => {
+                if (group.length < 2) return;
+                group.sort((a, b) => a.start - b.start);
+
+                for (let i = 0; i < group.length; i++) {
+                    for (let j = i + 1; j < group.length; j++) {
+                        const a = group[i];
+                        const b = group[j];
+
+                        if (a.operator === b.operator) continue;
+
+                        const aHasPrep = !!(a.procedureInfo && Object.prototype.hasOwnProperty.call(a.procedureInfo, 'prep'));
+                        const bHasPrep = !!(b.procedureInfo && Object.prototype.hasOwnProperty.call(b.procedureInfo, 'prep'));
+
+                        if (aHasPrep && bHasPrep) continue;
+
+                        const aEndWithBuffer = a.end + (a.procedureInfo?.buffer || 0) * 60;
+                        const bEndWithBuffer = b.end + (b.procedureInfo?.buffer || 0) * 60;
+
+                        const overlap = b.start < aEndWithBuffer && a.start < bEndWithBuffer;
+                        if (!overlap) continue;
+
+                        a.conflict = true;
+                        b.conflict = true;
+
+                        if (!a.conflictReason) a.conflictReason = '';
+                        if (!a.conflictReason.includes(b.procedure)) {
+                            a.conflictReason += (a.conflictReason ? '<br><br>' : '') +
+                                `${b.procedure}<br>• Bệnh nhân: ${b.patientName}<br>• Ngày: ${b.date}<br>• Thời gian: ${b.displayStart}-${b.displayEnd}`;
+                        }
+
+                        if (!b.conflictReason) b.conflictReason = '';
+                        if (!b.conflictReason.includes(a.procedure)) {
+                            b.conflictReason += (b.conflictReason ? '<br><br>' : '') +
+                                ` ${a.procedure}<br>• Bệnh nhân: ${a.patientName}<br>• Ngày: ${a.date}<br>• Thời gian: ${a.displayStart}-${a.displayEnd}`;
+                        }
+                    }
+                }
+            });
+			
+			
+			
+			
         }
 
 
@@ -2123,7 +2190,7 @@ function checkDateMismatch(procedures, jsonData) {
             const [sDay, sMonth, sYear] = startTime.dateKey.split('/').map(Number);
             const [eDay, eMonth, eYear] = endTime.dateKey.split('/').map(Number);
             
-            const isHerbProcedure = procedureName.toLowerCase().includes('sắc thuốc thang');
+            
             let isDateMismatch = false;
             let errorMessage = '';
 
@@ -2131,32 +2198,27 @@ function checkDateMismatch(procedures, jsonData) {
             const startNotMatch = (pDay !== sDay || pMonth !== sMonth || pYear !== sYear);
             const endNotMatch = (pDay !== eDay || pMonth !== eMonth || pYear !== eYear);
 
-            if (startNotMatch || endNotMatch) {
-                if (isHerbProcedure) {
-                    const procDate = new Date(pYear, pMonth - 1, pDay);
-                    const startDate = new Date(sYear, sMonth - 1, sDay);
-                    const procDayOfWeek = procDate.getDay(); // 0=CN, 5=T6
-                    const startDayOfWeek = startDate.getDay();
-                    const dayDiff = Math.ceil((startDate.getTime() - procDate.getTime()) / (1000 * 3600 * 24));
+if (startNotMatch || endNotMatch) {
+    const procDate = new Date(pYear, pMonth - 1, pDay);
+    const startDate = new Date(sYear, sMonth - 1, sDay);
+    const procDayOfWeek = procDate.getDay(); // 0=CN, 5=T6
+    const startDayOfWeek = startDate.getDay();
+    const dayDiff = Math.ceil((startDate.getTime() - procDate.getTime()) / (1000 * 3600 * 24));
 
-                    // Chỉ chấp nhận dự trù từ Thứ 6 sang Thứ 7/CN và lệch không quá 2 ngày
-                    if (procDayOfWeek === 5 && (startDayOfWeek === 6 || startDayOfWeek === 0) && dayDiff <= 2) {
-                        isDateMismatch = false;
-                    } else {
-                        isDateMismatch = true;
-                        errorMessage = `Sắc thuốc: Ngày thực hiện (${procedureDate}) không khớp với bắt đầu (${startTime.dateKey}) hoặc kết thúc (${endTime.dateKey})`;
-                    }
-                } else {
-                    isDateMismatch = true;
-                    if (startNotMatch && endNotMatch) {
-                        errorMessage = `Cả TG bắt đầu (${startTime.dateKey}) và kết thúc (${endTime.dateKey}) đều khác Ngày thực hiện (${procedureDate})`;
-                    } else if (startNotMatch) {
-                        errorMessage = `TG bắt đầu (${startTime.dateKey}) khác Ngày thực hiện (${procedureDate})`;
-                    } else {
-                        errorMessage = `TG kết thúc (${endTime.dateKey}) khác Ngày thực hiện (${procedureDate})`;
-                    }
-                }
-            }
+    // Chỉ chấp nhận dự trù từ Thứ 6 sang Thứ 7/CN và lệch không quá 2 ngày
+    const isFridayToWeekend = procDayOfWeek === 5 && (startDayOfWeek === 6 || startDayOfWeek === 0) && dayDiff <= 2;
+
+    if (!isFridayToWeekend) {
+        isDateMismatch = true;
+        if (startNotMatch && endNotMatch) {
+            errorMessage = `Cả TG bắt đầu (${startTime.dateKey}) và kết thúc (${endTime.dateKey}) đều khác Ngày thực hiện (${procedureDate})`;
+        } else if (startNotMatch) {
+            errorMessage = `TG bắt đầu (${startTime.dateKey}) khác Ngày thực hiện (${procedureDate})`;
+        } else {
+            errorMessage = `TG kết thúc (${endTime.dateKey}) khác Ngày thực hiện (${procedureDate})`;
+        }
+    }
+}
             
             if (isDateMismatch) {
                 dateMismatchLog.push({
@@ -2183,7 +2245,7 @@ function checkDateMismatch(procedures, jsonData) {
 
 
  ////hàm kiểm tra thủ thuật cao cấp bác sĩ thực hiện///////////
-function displayInvalidDoctorErrors() {
+ function displayInvalidDoctorErrors() {
     const section = document.getElementById('invalidDoctorSection');
     const logDiv = document.getElementById('invalidDoctorLog');
     const filterDiv = document.getElementById('invalidDoctorFilter');
@@ -2191,36 +2253,24 @@ function displayInvalidDoctorErrors() {
 
     if (!section || !logDiv) return;
 
-    // Tên bác sĩ cần theo dõi
-    const targetDoctor = "Huỳnh Ngọc Châu";
-
-    // 1. Lọc dữ liệu riêng của bác sĩ Châu trước
-    const chauErrors = invalidDoctorLog.filter(x => x.prescribingDoctor === targetDoctor);
-
-    // 2. Logic kiểm tra: Nếu bác sĩ Châu KHÔNG có lỗi nào thì ẩn sạch và thoát hàm
-    if (chauErrors.length === 0) {
+    if (invalidDoctorLog.length === 0) {
         section.style.display = 'none';
         return;
     }
 
-    // 3. Nếu có lỗi của bác sĩ Châu, bắt đầu hiển thị
     section.style.display = 'block';
     filterDiv.style.display = 'block';
 
-    // Xây dựng bộ lọc (chỉ thêm các bác sĩ thực sự có lỗi trong log)
+    // build filter
     select.innerHTML = '<option value="all">Tất cả</option>';
-    const doctors = [...new Set(invalidDoctorLog.map(x => x.prescribingDoctor))];
-    doctors.forEach(d => {
+    [...new Set(invalidDoctorLog.map(x => x.prescribingDoctor))].forEach(d => {
         const opt = document.createElement('option');
         opt.value = d;
         opt.textContent = d;
-        if (d === targetDoctor) opt.selected = true; // Mặc định chọn luôn Châu
         select.appendChild(opt);
     });
 
-    function render(filterDoctor = targetDoctor) { // Mặc định render theo Châu
-        const filteredData = invalidDoctorLog.filter(x => filterDoctor === 'all' || x.prescribingDoctor === filterDoctor);
-        
+    function render(filterDoctor = 'all') {
         logDiv.innerHTML = `
             <table class="error-table">
                 <thead>
@@ -2233,22 +2283,25 @@ function displayInvalidDoctorErrors() {
                     </tr>
                 </thead>
                 <tbody>
-                    ${filteredData.map(x => `
-                        <tr class="error-row">
-                            <td>${x.patient}[<font color="red">${x.patientAge}</font>]<br/>${x.patientId}</td>
-                            <td>${x.procedure}</td>
-                            <td><center>${x.date}<br/>${x.time}</center></td>
-                            <td>${x.prescribingDoctor}</td>
-                            <td>${x.doctor.replace(/,/g, '')}</td>
-                        </tr>
-                    `).join('')}
+                    ${invalidDoctorLog
+                        .filter(x => filterDoctor === 'all' || x.prescribingDoctor === filterDoctor)
+                        .map(x => `
+                            <tr class="error-row">
+                                <td>${x.patient}[<font color="red">${x.patientAge}</font>]<br/>${x.patientId}</td>
+                                <td>${x.procedure}</td>
+                                <td><center>${x.date}<br/>
+                             ${x.time}</center></td>
+								 <td>${x.prescribingDoctor}</td>
+                                <td>${x.doctor.replace(/,/g, '')}</td>
+                            </tr>
+                        `).join('')}
                 </tbody>
             </table>
         `;
     }
 
     select.onchange = () => render(select.value);
-    render(targetDoctor); // Gọi hàm render lần đầu với bác sĩ Châu
+    render();
 }
 
 /////end///////////
@@ -3002,24 +3055,14 @@ function displayDoctorProcedureMismatchErrors() {
     const filterDiv = document.getElementById('doctorProcedureMismatchFilter');
     const doctorSelect = document.getElementById('doctorProcedureMismatchDoctorSelect');
 
-    if (!section || !logDiv) return;
+    logDiv.innerHTML = '';
+    doctorSelect.innerHTML = '<option value="all">Tất cả</option>';
 
-    // 1. Cấu hình tên bác sĩ mục tiêu
-    const targetDoctor = "Huỳnh Ngọc Châu";
-
-    // 2. Lọc thử xem bác sĩ Châu có lỗi nào trong danh sách này không
-    const chauErrors = doctorProcedureMismatchLog.filter(p => p.doctor === targetDoctor);
-
-    // 3. Nếu bác sĩ Châu không có lỗi -> Ẩn toàn bộ bảng và thoát
-    if (chauErrors.length === 0) {
+    if (doctorProcedureMismatchLog.length === 0) {
         section.style.display = 'none';
         filterDiv.style.display = 'none';
         return;
     }
-
-    // Nếu có lỗi của bác sĩ Châu, tiếp tục xử lý hiển thị
-    logDiv.innerHTML = '';
-    doctorSelect.innerHTML = '<option value="all">Tất cả</option>';
 
     // ====== ĐỔ DROPDOWN BÁC SỸ ======
     const doctorSet = new Set();
@@ -3031,8 +3074,6 @@ function displayDoctorProcedureMismatchErrors() {
         const opt = document.createElement('option');
         opt.value = d;
         opt.textContent = d;
-        // Tự động chọn Huỳnh Ngọc Châu trong dropdown
-        if (d === targetDoctor) opt.selected = true;
         doctorSelect.appendChild(opt);
     });
 
@@ -3057,7 +3098,7 @@ function displayDoctorProcedureMismatchErrors() {
 
     const tbody = table.querySelector('tbody');
 
-    function renderRows(filterDoctor = targetDoctor) { // Mặc định render theo Châu
+    function renderRows(filterDoctor = 'all') {
         tbody.innerHTML = '';
 
         doctorProcedureMismatchLog.forEach(p => {
@@ -3078,8 +3119,7 @@ function displayDoctorProcedureMismatchErrors() {
         });
     }
 
-    // Render lần đầu mặc định theo bác sĩ Châu
-    renderRows(targetDoctor);
+    renderRows();
 
     doctorSelect.onchange = () => {
         renderRows(doctorSelect.value);
@@ -3290,37 +3330,42 @@ function filterByOperator() {
     const conflictGroups = [];
     const processedRows = new Set();
 
-    filteredProcedures.forEach(proc => {
-        if (!processedRows.has(proc.rowIndex)) {
-            const group = [proc];
-            processedRows.add(proc.rowIndex);
+filteredProcedures.forEach(proc => {
+    if (processedRows.has(proc.rowIndex)) return;
 
-            // Tìm thủ thuật liên quan trong xung đột
-            if (proc.conflictReason) {
-                const conflictMatches = proc.conflictReason.match(/Bệnh nhân: (.*?)<br>• Ngày: (.*?)<br>• Thời gian: (.*?)-/g);
-                if (conflictMatches) {
-                    conflictMatches.forEach(match => {
-                        const patientName = match.match(/Bệnh nhân: (.*?)<br>/)[1];
-                        const date = match.match(/Ngày: (.*?)<br>/)[1];
-                        const time = match.match(/Thời gian: (.*?)-/)[1];
+    const group = [proc];
+    processedRows.add(proc.rowIndex);
 
-                        const conflictProc = filteredProcedures.find(p => 
-                            p.patientName === patientName && 
-                            p.date === date && 
-                            p.displayStart === time &&
-                            !processedRows.has(p.rowIndex)
-                        );
+    // Duyệt lan: thủ thuật mới thêm vào nhóm cũng được tìm tiếp những thủ thuật xung đột với nó
+    for (let gi = 0; gi < group.length; gi++) {
+        const cur = group[gi];
+        if (!cur.conflictReason) continue;
 
-                        if (conflictProc) {
-                            group.push(conflictProc);
-                            processedRows.add(conflictProc.rowIndex);
-                        }
-                    });
-                }
+        const conflictMatches = cur.conflictReason.match(/Bệnh nhân: (.*?)<br>• Ngày: (.*?)<br>• Thời gian: (.*?)-/g);
+        if (!conflictMatches) continue;
+
+        conflictMatches.forEach(match => {
+            const patientName = match.match(/Bệnh nhân: (.*?)<br>/)[1];
+            const date = match.match(/Ngày: (.*?)<br>/)[1];
+            const time = match.match(/Thời gian: (.*?)-/)[1];
+
+            const conflictProc = filteredProcedures.find(p =>
+                p.patientName === patientName &&
+                p.date === date &&
+                p.displayStart === time &&
+                !processedRows.has(p.rowIndex)
+            );
+
+            if (conflictProc) {
+                group.push(conflictProc);
+                processedRows.add(conflictProc.rowIndex);
             }
-            conflictGroups.push(group);
-        }
-    });
+        });
+    }
+
+    group.sort((a, b) => a.start - b.start); // xếp theo giờ cho dễ nhìn
+    conflictGroups.push(group);
+});
 
    // Hiển thị kết quả
     conflictGroups.forEach(group => {
@@ -3443,47 +3488,44 @@ const operatorError = document.getElementById('operatorSelectError').value;
 
 function displayErrors() {
     const errorLogDiv = document.getElementById('errorLog');
-    const section = document.getElementById('errorSection');
     
-    // 1. Cấu hình tên bác sĩ mục tiêu
-    const targetDoctor = "Huỳnh Ngọc Châu";
-
-    // 2. Lọc dữ liệu lỗi: Chỉ lấy những lỗi mà bác sĩ chỉ định là Huỳnh Ngọc Châu
-    // Lưu ý: Kiểm tra trong data của bạn là error.details.doctor hay error.details.prescribingDoctor
-    const chauErrors = errorLog.filter(error => 
-        error.details && (error.details.doctor === targetDoctor || error.details.prescribingDoctor === targetDoctor)
-    );
-
-    // 3. Logic ẩn/hiện: Nếu bác sĩ Châu không có lỗi nào thì ẩn luôn Section và thoát
-    if (chauErrors.length === 0) {
-        errorLogDiv.innerHTML = '<p>Không có lỗi nào được ghi nhận cho bác sĩ ' + targetDoctor + '</p>';
-        if (section) section.style.display = 'none';
+    if (errorLog.length === 0) {
+        errorLogDiv.innerHTML = '<p>Không có lỗi nào được ghi nhận</p>';
+        document.getElementById('errorSection').style.display = 'none';
+        
+        setTimeout(() => {
+            const resultSection = document.getElementById('resultSection');
+            if (resultSection && resultSection.style.display !== 'none') {
+                smoothScrollTo(resultSection, -40);
+            }
+        }, 300);
         return;
     }
-
-    // 4. Nếu có lỗi của Châu, bắt đầu xây dựng HTML bảng
+    
     let html = `
     <table class="error-table">
         <thead>
             <tr>
-                <th><i class="fas fa-user fa-spin-continuous"></i> Tên BN</th>
-                <th><i class="fas fa-procedures fa-spin-continuous"></i> Thủ thuật</th>
-                <th class="doctor-column"><i class="fas fa-user-md fa-spin-continuous"></i> Bác sỹ chỉ định</th>
-                <th><i class="fas fa-user-nurse fa-spin-continuous"></i> Người thực hiện</th>
-                <th><i class="far fa-clock fa-spin-continuous"></i> Thời gian</th>
-                <th><i class="fas fa-exclamation-triangle fa-spin-continuous"></i> Lỗi</th>
+             <th><i class="fas fa-user fa-spin-continuous"></i> Tên BN</th>
+            <th><i class="fas fa-procedures fa-spin-continuous"></i> Thủ thuật</th>
+            <th class="doctor-column"><i class="fas fa-user-md fa-spin-continuous"></i> Bác sỹ chỉ định</th>
+            <th><i class="fas fa-user-nurse fa-spin-continuous"></i> Người thực hiện</th>
+            <th><i class="far fa-clock fa-spin-continuous"></i> Thời gian</th>
+            <th><i class="fas fa-exclamation-triangle fa-spin-continuous"></i> Lỗi</th>
             </tr>
         </thead>
         <tbody>`;
     
-    // 5. Chỉ duyệt qua mảng chauErrors đã lọc
-    chauErrors.forEach(error => {
+    errorLog.forEach(error => {
         if (error.details) {
+            // Logic xử lý hiển thị cột Thời gian
             let thoiGianHienThi = '';
             
             if (error.message === 'Thủ thuật bắt đầu và kết thúc khác ngày') {
+                // Nếu lỗi khác ngày, chỉ hiển thị mỗi Ngày thực hiện
                 thoiGianHienThi = `<center>${error.details.ngayThucHien || error.details.date || 'Không có'}</center>`;
             } else {
+                // Các lỗi khác (như lỗi thời gian tối thiểu) thì hiện cả ngày và giờ
                 const ngay = error.details.ngayThucHien || error.details.date || '';
                 const gio = error.details.startTime ? `${error.details.startTime} - ${error.details.endTime}` : '';
                 thoiGianHienThi = `<center>${ngay}${gio ? '<br/>' + gio : ''}</center>`;
@@ -3493,12 +3535,19 @@ function displayErrors() {
             <tr class="error-row">
                 <td>${error.details.patientName || 'Không có'} [<font color="red">${error.details.patientAge || '00'}</font>]<br/> ${error.details.patientId || '000000'}</td>
                 <td>${error.details.procedure || 'Không có'}</td>
-                <td class="doctor-column">${error.details.doctor || error.details.prescribingDoctor || 'Không có'}</td>
+                <td class="doctor-column">${error.details.doctor || 'Không có'}</td>
                 <td>${error.details.operator ? error.details.operator.replace(/,/g, '') : 'Không có'}</td>
                 <td>${thoiGianHienThi}</td>
                 <td class="error-detail">
                     ${error.message}
                     ${error.details.expected ? `<b><font color="red">${error.details.actual} phút</font></b> (Tối thiểu: ${error.details.expected} phút)` : ''}
+                </td>
+            </tr>`;
+        } else {
+            html += `
+            <tr class="error-row">
+                <td colspan="6" class="error-detail">
+                    ${error.message} ${error.row ? '(Dòng ' + error.row + ')' : ''}
                 </td>
             </tr>`;
         }
@@ -3507,12 +3556,12 @@ function displayErrors() {
     html += `</tbody></table>`;
     
     errorLogDiv.innerHTML = html;
-    section.style.display = 'block';
+    document.getElementById('errorSection').style.display = 'block';
     
-    // Cuộn màn hình đến bảng lỗi
     setTimeout(() => {
-        if (section) {
-            smoothScrollTo(section, -130);
+        const errorSection = document.getElementById('errorSection');
+        if (errorSection) {
+            smoothScrollTo(errorSection, -130);
         }
     }, 300);
 }
@@ -3579,6 +3628,86 @@ document.getElementById('showHerbErrorDaysCheckbox').addEventListener('change', 
             datesToShow.map(d => `<option value="${d}">${d}</option>`).join('');
     }
 });
+
+
+
+
+
+
+
+
+// ====== LỌC THEO BÁC SĨ "HUỲNH NGỌC CHÂU" ======
+(function () {
+    const CHECKS = [
+        { id: 'filterChauCheckbox',   name: 'huynh ngoc chau' },      // viết thường, không dấu
+        { id: 'filterPhuongCheckbox', name: 'nguyen hoai phuong' }
+    ];
+    const getTargets = () => CHECKS
+        .filter(c => document.getElementById(c.id).checked)
+        .map(c => c.name);
+    const SECTION_IDS = ['errorSection', 'resultSection', 'machineErrorSection', 'machineConflictSection',
+        'missingMachineSection', 'dateMismatchSection', 'invalidDoctorSection',
+        'doctorProcedureMismatchSection', 'herbProcedureTable'];
+
+    const norm = s => (s || '').toLowerCase().normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd')
+        .replace(/[,.]/g, ' ').replace(/\s+/g, ' ').trim();
+
+    function applyTable(table, on) {
+        const rows = [...table.querySelectorAll('tbody tr')];
+        rows.forEach(tr => { if (tr.dataset.chauHidden) { tr.style.display = ''; delete tr.dataset.chauHidden; } });
+        if (!on) return;
+        const targets = getTargets();
+
+        const ths = [...table.querySelectorAll('thead th')].map(th => norm(th.textContent));
+        const docIdx = ths.findIndex(t => t.includes('chi dinh'));
+        const opIdx = ths.findIndex(t => t.includes('nguoi thuc hien'));
+        if (docIdx < 0 && opIdx < 0) return;
+
+        const isSep = tr => !!tr.querySelector('.group-separator');
+        const rowMatch = tr => {
+            const cells = [...tr.children];
+            if (cells.length === ths.length) {
+                return [docIdx, opIdx].some(i => i >= 0 && targets.some(t => norm(cells[i].textContent).includes(t)));
+            }
+            const txt = norm(tr.textContent);
+            return targets.some(t => txt.includes(t)); // dòng bị rowspan
+        };
+        const hide = tr => { tr.style.display = 'none'; tr.dataset.chauHidden = '1'; };
+
+        const hasGroups = rows.some(isSep);
+        let group = [];
+        const flush = sep => {
+            if (!group.length) { if (sep) hide(sep); return; }
+            if (!group.some(rowMatch)) { group.forEach(hide); if (sep) hide(sep); }
+            group = [];
+        };
+        rows.forEach(tr => {
+            if (isSep(tr)) { flush(tr); return; }
+            if (tr.children.length === 1) return;   // dòng "Không có lỗi..."
+            group.push(tr);
+            if (!hasGroups) flush(null);
+        });
+        flush(null);
+    }
+
+    function applyAll() {
+        const on = getTargets().length > 0;
+        SECTION_IDS.forEach(id => {
+            const sec = document.getElementById(id);
+            if (sec) sec.querySelectorAll('table').forEach(t => applyTable(t, on));
+        });
+    }
+
+    let timer;
+    const schedule = () => { clearTimeout(timer); timer = setTimeout(applyAll, 0); };
+
+    CHECKS.forEach(c => document.getElementById(c.id).addEventListener('change', applyAll));
+    SECTION_IDS.forEach(id => {
+        const sec = document.getElementById(id);
+        if (sec) new MutationObserver(schedule).observe(sec, { childList: true, subtree: true });
+    });
+})();
 
 
         function parseDateTime(datetimeStr, rowIndex) {
