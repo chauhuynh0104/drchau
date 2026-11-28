@@ -1762,10 +1762,10 @@ let isConflict = true;
                             current.conflictReason = `${prev.procedure}<br>• Bệnh nhân: ${prev.patientName}<br>• Ngày: ${prev.date}<br>• Thời gian: ${prev.displayStart}-${prev.displayEnd}`;
 
                             prev.conflict = true;
-                            if (!prev.conflictReason.includes(current.procedure)) {
-                                prev.conflictReason += (prev.conflictReason ? '<br><br>' : '') + 
-                                    ` ${current.procedure}<br>• Bệnh nhân: ${current.patientName}<br>• Ngày: ${current.date}<br>• Thời gian: ${current.displayStart}-${current.displayEnd}`;
-                            }
+                           const currentInfo = ` ${current.procedure}<br>• Bệnh nhân: ${current.patientName}<br>• Ngày: ${current.date}<br>• Thời gian: ${current.displayStart}-${current.displayEnd}`;
+if (!prev.conflictReason.includes(currentInfo)) {
+    prev.conflictReason += (prev.conflictReason ? '<br><br>' : '') + currentInfo;
+}
                         }
                     }
                 }
@@ -2182,7 +2182,7 @@ function checkDateMismatch(procedures, jsonData) {
             const [sDay, sMonth, sYear] = startTime.dateKey.split('/').map(Number);
             const [eDay, eMonth, eYear] = endTime.dateKey.split('/').map(Number);
             
-            const isHerbProcedure = procedureName.toLowerCase().includes('sắc thuốc thang');
+            
             let isDateMismatch = false;
             let errorMessage = '';
 
@@ -2190,32 +2190,27 @@ function checkDateMismatch(procedures, jsonData) {
             const startNotMatch = (pDay !== sDay || pMonth !== sMonth || pYear !== sYear);
             const endNotMatch = (pDay !== eDay || pMonth !== eMonth || pYear !== eYear);
 
-            if (startNotMatch || endNotMatch) {
-                if (isHerbProcedure) {
-                    const procDate = new Date(pYear, pMonth - 1, pDay);
-                    const startDate = new Date(sYear, sMonth - 1, sDay);
-                    const procDayOfWeek = procDate.getDay(); // 0=CN, 5=T6
-                    const startDayOfWeek = startDate.getDay();
-                    const dayDiff = Math.ceil((startDate.getTime() - procDate.getTime()) / (1000 * 3600 * 24));
+if (startNotMatch || endNotMatch) {
+    const procDate = new Date(pYear, pMonth - 1, pDay);
+    const startDate = new Date(sYear, sMonth - 1, sDay);
+    const procDayOfWeek = procDate.getDay(); // 0=CN, 5=T6
+    const startDayOfWeek = startDate.getDay();
+    const dayDiff = Math.ceil((startDate.getTime() - procDate.getTime()) / (1000 * 3600 * 24));
 
-                    // Chỉ chấp nhận dự trù từ Thứ 6 sang Thứ 7/CN và lệch không quá 2 ngày
-                    if (procDayOfWeek === 5 && (startDayOfWeek === 6 || startDayOfWeek === 0) && dayDiff <= 2) {
-                        isDateMismatch = false;
-                    } else {
-                        isDateMismatch = true;
-                        errorMessage = `Sắc thuốc: Ngày thực hiện (${procedureDate}) không khớp với bắt đầu (${startTime.dateKey}) hoặc kết thúc (${endTime.dateKey})`;
-                    }
-                } else {
-                    isDateMismatch = true;
-                    if (startNotMatch && endNotMatch) {
-                        errorMessage = `Cả TG bắt đầu (${startTime.dateKey}) và kết thúc (${endTime.dateKey}) đều khác Ngày thực hiện (${procedureDate})`;
-                    } else if (startNotMatch) {
-                        errorMessage = `TG bắt đầu (${startTime.dateKey}) khác Ngày thực hiện (${procedureDate})`;
-                    } else {
-                        errorMessage = `TG kết thúc (${endTime.dateKey}) khác Ngày thực hiện (${procedureDate})`;
-                    }
-                }
-            }
+    // Chỉ chấp nhận dự trù từ Thứ 6 sang Thứ 7/CN và lệch không quá 2 ngày
+    const isFridayToWeekend = procDayOfWeek === 5 && (startDayOfWeek === 6 || startDayOfWeek === 0) && dayDiff <= 2;
+
+    if (!isFridayToWeekend) {
+        isDateMismatch = true;
+        if (startNotMatch && endNotMatch) {
+            errorMessage = `Cả TG bắt đầu (${startTime.dateKey}) và kết thúc (${endTime.dateKey}) đều khác Ngày thực hiện (${procedureDate})`;
+        } else if (startNotMatch) {
+            errorMessage = `TG bắt đầu (${startTime.dateKey}) khác Ngày thực hiện (${procedureDate})`;
+        } else {
+            errorMessage = `TG kết thúc (${endTime.dateKey}) khác Ngày thực hiện (${procedureDate})`;
+        }
+    }
+}
             
             if (isDateMismatch) {
                 dateMismatchLog.push({
@@ -3327,37 +3322,42 @@ function filterByOperator() {
     const conflictGroups = [];
     const processedRows = new Set();
 
-    filteredProcedures.forEach(proc => {
-        if (!processedRows.has(proc.rowIndex)) {
-            const group = [proc];
-            processedRows.add(proc.rowIndex);
+filteredProcedures.forEach(proc => {
+    if (processedRows.has(proc.rowIndex)) return;
 
-            // Tìm thủ thuật liên quan trong xung đột
-            if (proc.conflictReason) {
-                const conflictMatches = proc.conflictReason.match(/Bệnh nhân: (.*?)<br>• Ngày: (.*?)<br>• Thời gian: (.*?)-/g);
-                if (conflictMatches) {
-                    conflictMatches.forEach(match => {
-                        const patientName = match.match(/Bệnh nhân: (.*?)<br>/)[1];
-                        const date = match.match(/Ngày: (.*?)<br>/)[1];
-                        const time = match.match(/Thời gian: (.*?)-/)[1];
+    const group = [proc];
+    processedRows.add(proc.rowIndex);
 
-                        const conflictProc = filteredProcedures.find(p => 
-                            p.patientName === patientName && 
-                            p.date === date && 
-                            p.displayStart === time &&
-                            !processedRows.has(p.rowIndex)
-                        );
+    // Duyệt lan: thủ thuật mới thêm vào nhóm cũng được tìm tiếp những thủ thuật xung đột với nó
+    for (let gi = 0; gi < group.length; gi++) {
+        const cur = group[gi];
+        if (!cur.conflictReason) continue;
 
-                        if (conflictProc) {
-                            group.push(conflictProc);
-                            processedRows.add(conflictProc.rowIndex);
-                        }
-                    });
-                }
+        const conflictMatches = cur.conflictReason.match(/Bệnh nhân: (.*?)<br>• Ngày: (.*?)<br>• Thời gian: (.*?)-/g);
+        if (!conflictMatches) continue;
+
+        conflictMatches.forEach(match => {
+            const patientName = match.match(/Bệnh nhân: (.*?)<br>/)[1];
+            const date = match.match(/Ngày: (.*?)<br>/)[1];
+            const time = match.match(/Thời gian: (.*?)-/)[1];
+
+            const conflictProc = filteredProcedures.find(p =>
+                p.patientName === patientName &&
+                p.date === date &&
+                p.displayStart === time &&
+                !processedRows.has(p.rowIndex)
+            );
+
+            if (conflictProc) {
+                group.push(conflictProc);
+                processedRows.add(conflictProc.rowIndex);
             }
-            conflictGroups.push(group);
-        }
-    });
+        });
+    }
+
+    group.sort((a, b) => a.start - b.start); // xếp theo giờ cho dễ nhìn
+    conflictGroups.push(group);
+});
 
    // Hiển thị kết quả
     conflictGroups.forEach(group => {
