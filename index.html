@@ -19,7 +19,7 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
 <title>Kiểm Tra Thủ Thuật</title>
-<link rel="stylesheet" href="https://chauhuynh0104.github.io/gym/giaodien.css">
+<link rel="stylesheet" href="https://chauhuynh0104.github.io/gym/giaodien.css?V=1">
 <!-- EmailJS SDK -->
 <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
 <script>
@@ -820,6 +820,9 @@ document.getElementById('fileInput').addEventListener('change', function () {
   <div id="machineConflictLog"></div>
 </div>
 <br/>
+
+
+
 <!-- BẢNG QUÊN GẮN MÃ MÁY -->
 <div id="missingMachineSection" style="display: none;">
   <br/>
@@ -833,6 +836,35 @@ document.getElementById('fileInput').addEventListener('change', function () {
   <div id="missingMachineLog"></div>
 </div>
 <br/>
+
+<!-- BẢNG TRÙNG GIỜ ĐẦU ĐUÔI - CÙNG MÁY -->
+<div id="machineAdjacentSection" style="display: none;">
+  <br/>
+  <h3 id="machineAdjacentSectionTitle">Trùng Giờ Đầu Đuôi - Cùng Máy</h3>
+  <div id="machineAdjacentFilter" style="margin-top: 15px; display: none;">
+    <label for="machineAdjacentSelect">Lọc theo người thực hiện:</label>
+    <select class="login-input" id="machineAdjacentSelect" onchange="displayMachineAdjacent()">
+      <option value="all">Tất cả</option>
+    </select>
+  </div>
+  <div id="machineAdjacentLog"></div>
+</div>
+<br/>
+
+<!-- BẢNG TRÙNG GIỜ ĐẦU ĐUÔI -->
+<div id="adjacentSection" style="display: none;">
+  <br/>
+  <h3 id="adjacentSectionTitle">Trùng Giờ Đầu Đuôi</h3>
+  <div id="adjacentOperatorFilter" style="margin-top: 15px; display: none;">
+    <label for="adjacentOperatorSelect">Lọc theo người thực hiện:</label>
+    <select class="login-input" id="adjacentOperatorSelect" onchange="displayAdjacentTimes()">
+      <option value="all">Tất cả</option>
+    </select>
+  </div>
+  <div id="adjacentLog"></div>
+</div>
+<br/>
+
 
 <!-- BẢNG THỜI GIAN BẮT ĐẦU KHÁC NGÀY THỰC HIỆN -->
 <div id="dateMismatchSection" style="display: none;">
@@ -1676,6 +1708,8 @@ if (
         checkMachineConflicts(procedures, data);
 		checkMissingMachineCodes(procedures, data); 
 		checkDateMismatch(procedures, data);
+		checkAdjacentTimes(procedures);
+		checkMachineAdjacent(procedures, data);
         // === KẾT THÚC THÊM ===
 		///thu thuat bac sĩ chỉ địh khác người thực hiện////
 checkDoctorProcedureMismatch(procedures);
@@ -1699,6 +1733,8 @@ setTimeout(() => {
         displayMachineConflicts();
 		displayMissingMachineErrors();
 		displayDateMismatchErrors();
+		displayAdjacentTimes();
+		displayMachineAdjacent();
         // === KẾT THÚC THÊM ===
             } catch (error) {
                 logError(error.message, null, error.stack);
@@ -2038,6 +2074,369 @@ function checkMachineConflicts(procedures, jsonData) {
         }
     });
 }
+
+// ===== TRÙNG GIỜ ĐẦU ĐUÔI =====
+let adjacentLog = [];
+
+function checkAdjacentTimes(procedures) {
+    adjacentLog = [];
+    const groups = {};
+
+    procedures.forEach(proc => {
+        const key = `${proc.operator}_${proc.date}`;
+        if (!groups[key]) groups[key] = [];
+        groups[key].push(proc);
+    });
+
+    Object.values(groups).forEach(group => {
+        group.sort((a, b) => a.start - b.start);
+
+        for (let i = 0; i < group.length; i++) {
+            for (let j = 0; j < group.length; j++) {
+                if (i === j) continue;
+                const first = group[i];   // thủ thuật kết thúc
+                const second = group[j];  // thủ thuật bắt đầu
+
+                if (first.end !== second.start) continue;
+
+                // (Tuỳ chọn) bỏ // ở dòng dưới nếu chỉ muốn báo khác bệnh nhân:
+                // if (first.patientId === second.patientId) continue;
+
+                adjacentLog.push({
+                    operator: first.operator,
+                    date: first.date,
+                    time: first.displayEnd,
+                    first: first,
+                    second: second,
+                    samePatient: first.patientId === second.patientId
+                });
+            }
+        }
+    });
+}
+
+function getAdjacentSuggestion(proc) {
+    const timeOption = document.querySelector('input[name="timeOption"]:checked').value;
+    const startHour = timeOption === '7:30' ? 7.5 : 7;
+    const ignoreAdjacent = document.getElementById('ignoreAdjacentCheckbox').checked;
+    const bufferMinutes = ignoreAdjacent ? 0 : 1;
+    const showMore = document.getElementById('showMoreSuggestionsCheckbox').checked;
+    const maxMorning = showMore ? 3 : 2;
+    const maxAfternoon = showMore ? 3 : 1;
+
+    const sameDay = allProcedures.filter(p =>
+        p.date === proc.date && p.operator === proc.operator && p.rowIndex !== proc.rowIndex);
+    const duration = proc.end - proc.start + bufferMinutes * 60;
+
+    const morning = findAvailableSlots(startHour * 3600, 11.5 * 3600, duration, sameDay, maxMorning);
+    const afternoon = findAvailableSlots(13.5 * 3600, 17 * 3600, duration, sameDay, maxAfternoon);
+
+    const parts = [];
+    if (morning.length) parts.push('<strong>Sáng:</strong><br>' + morning.map(s => `${s.start} - ${s.end}`).join('<br>'));
+    if (afternoon.length) parts.push('<strong>Chiều:</strong><br>' + afternoon.map(s => `${s.start} - ${s.end}`).join('<br>'));
+    return parts.length ? parts.join('<br>') : '<span class="no-suggestion">Không có khung giờ trống</span>';
+}
+
+function displayAdjacentTimes() {
+    const logDiv = document.getElementById('adjacentLog');
+    const section = document.getElementById('adjacentSection');
+    const select = document.getElementById('adjacentOperatorSelect');
+
+    if (adjacentLog.length === 0) {
+        logDiv.innerHTML = '<p>Không có thủ thuật nào trùng giờ đầu đuôi</p>';
+        section.style.display = 'none';
+        return;
+    }
+
+    const current = select.value;
+    const operators = [...new Set(adjacentLog.map(x => x.operator.toString().replace(/,/g, '')))];
+    select.innerHTML = '<option value="all">Tất cả</option>' +
+        operators.map(op => `<option value="${op}">${op}</option>`).join('');
+    select.value = operators.includes(current) ? current : 'all';
+    document.getElementById('adjacentOperatorFilter').style.display = 'block';
+
+    const filtered = select.value === 'all'
+        ? adjacentLog
+        : adjacentLog.filter(x => x.operator.toString().replace(/,/g, '') === select.value);
+
+    const showDoctor = document.getElementById('showDoctorCheckbox').checked;
+    const doctorStyle = showDoctor ? '' : 'display:none';
+
+    // ===== Gom nhóm: thủ thuật nối đầu đuôi (cùng/khác bệnh) vào 1 nhóm =====
+    const groupOf = new Map();   // rowIndex -> nhóm
+    const groups = [];
+    filtered.forEach(x => {
+        const ga = groupOf.get(x.first.rowIndex);
+        const gb = groupOf.get(x.second.rowIndex);
+        let g;
+        if (ga && gb && ga !== gb) {          // 2 nhóm nối nhau -> gộp lại
+            gb.procs.forEach(p => { ga.procs.set(p.rowIndex, p); groupOf.set(p.rowIndex, ga); });
+            gb.joinStart.forEach(r => ga.joinStart.add(r));
+            gb.joinEnd.forEach(r => ga.joinEnd.add(r));
+            gb.dead = true;
+            g = ga;
+        } else {
+            g = ga || gb;
+            if (!g) {
+                g = { procs: new Map(), joinStart: new Set(), joinEnd: new Set() };
+                groups.push(g);
+            }
+        }
+        [x.first, x.second].forEach(p => { g.procs.set(p.rowIndex, p); groupOf.set(p.rowIndex, g); });
+        g.joinEnd.add(x.first.rowIndex);      // giờ kết thúc = giờ nối
+        g.joinStart.add(x.second.rowIndex);   // giờ bắt đầu = giờ nối
+    });
+
+    let html = `
+    <table class="error-table">
+        <thead>
+            <tr>
+                <th><i class="fas fa-user fa-spin-continuous"></i> Tên BN</th>
+                <th><i class="fas fa-procedures fa-spin-continuous"></i> Thủ thuật</th>
+                <th><i class="far fa-calendar-alt fa-spin-continuous"></i> Ngày</th>
+                <th class="doctor-column" style="${doctorStyle}"><i class="fas fa-user-md fa-spin-continuous"></i> Bác sỹ chỉ định</th>
+                <th><i class="fas fa-user-nurse fa-spin-continuous"></i> Người thực hiện</th>
+                <th><i class="far fa-clock fa-spin-continuous"></i> Gợi ý giờ</th>
+            </tr>
+        </thead>
+        <tbody>`;
+
+    groups.filter(g => !g.dead).forEach(g => {
+        const list = [...g.procs.values()].sort((a, b) => a.start - b.start || a.rowIndex - b.rowIndex);
+        list.forEach(p => {
+            const s = g.joinStart.has(p.rowIndex) ? `<b>${p.displayStart}</b>` : p.displayStart;
+            const e = g.joinEnd.has(p.rowIndex) ? `<b>${p.displayEnd}</b>` : p.displayEnd;
+            html += `
+            <tr class="error-row">
+                <td>${p.patientName} [<font color="red">${p.patientAge}</font>]<br/>${p.patientId}</td>
+                <td>${p.procedure}</td>
+                <td><center>${p.date}<br/>${s} - ${e}</center></td>
+                <td class="doctor-column" style="${doctorStyle}">${p.doctor || 'Không có'}</td>
+                <td>${p.operator.toString().replace(/,/g, '')}</td>
+                <td class="time-suggestion">${getAdjacentSuggestion(p)}</td>
+            </tr>`;
+        });
+        html += `<tr><td colspan="${showDoctor ? 6 : 5}" class="group-separator"></td></tr>`;
+    });
+
+    html += `</tbody></table>`;
+    logDiv.innerHTML = html;
+    section.style.display = 'block';
+}
+
+
+// ===== TRÙNG GIỜ ĐẦU ĐUÔI - CÙNG MÁY =====
+let machineAdjacentLog = [];
+let machineAdjacentGroups = {};   // tất cả ca theo "máy_ngày", dùng để tính gợi ý giờ
+
+function checkMachineAdjacent(procedures, jsonData) {
+    machineAdjacentLog = [];
+
+    const headerLine1 = jsonData[7] || [];
+    const headerLine2 = jsonData[8] || [];
+    const combinedHeaders = headerLine1.map((col, index) =>
+        (col + ' ' + (headerLine2[index] || '')).trim()
+    );
+
+    const machineCodeIndex = combinedHeaders.findIndex(h => h.includes("Mã máy"));
+    if (machineCodeIndex === -1) return;
+
+    const procedureIndex = combinedHeaders.findIndex(h => h.includes("Thủ thuật"));
+    const nameIndex = combinedHeaders.findIndex(h => h.includes("Họ tên"));
+    const patientIdIndex = combinedHeaders.findIndex(h => h.includes("Mã BN"));
+    const patientAgeIndex = combinedHeaders.findIndex(h => h.includes("Tuổi"));
+    const operatorIndex = combinedHeaders.findIndex(h => h.includes("Thủ thuật chính"));
+    const startIndex = combinedHeaders.findIndex(h => h.includes("Thời gian bắt đầu thực hiện"));
+    const endIndex = combinedHeaders.findIndex(h => h.includes("Thời gian kết thúc"));
+
+    const groups = {};
+
+    jsonData.slice(9).forEach((row, index) => {
+        const rowNumber = index + 10;
+        if (!row || row.length === 0) return;
+
+        const procedureName = row[procedureIndex];
+        if (!procedureName || procedureName === 'Sắc thuốc thang') return;
+
+        const machineCode = (row[machineCodeIndex] || '').toString().trim();
+        if (!machineCode) return;
+
+        const start = parseDateTime(row[startIndex], rowNumber);
+        const end = parseDateTime(row[endIndex], rowNumber);
+        if (!start || !end) return;
+
+             const proc = {
+            rowIndex: rowNumber,
+            doctor: row[combinedHeaders.findIndex(h => h.includes("Bác sỹ chỉ định"))] || 'Không có',
+            patientName: nameIndex !== -1 ? row[nameIndex] || 'Không có' : 'Không có',
+            patientId: patientIdIndex !== -1 ? row[patientIdIndex] || 'Không có' : 'Không có',
+            patientAge: patientAgeIndex !== -1 ? row[patientAgeIndex] || 'Không có' : 'Không có',
+            procedure: procedureName,
+            operator: operatorIndex !== -1 ? row[operatorIndex] || 'Không có' : 'Không có',
+            date: start.dateKey,
+            start: start.seconds,
+            end: end.seconds,
+            displayStart: start.displayTime,
+            displayEnd: end.displayTime,
+            machineCode: machineCode
+        };
+
+        const key = `${machineCode}_${proc.date}`;
+        if (!groups[key]) groups[key] = [];
+        groups[key].push(proc);
+    });
+    machineAdjacentGroups = groups;
+    Object.values(groups).forEach(group => {
+        for (let i = 0; i < group.length; i++) {
+            for (let j = 0; j < group.length; j++) {
+                if (i === j) continue;
+                const first = group[i];   // ca kết thúc
+                const second = group[j];  // ca bắt đầu
+                if (first.end !== second.start) continue;
+
+                machineAdjacentLog.push({
+                    machineCode: first.machineCode,
+                    date: first.date,
+                    time: first.displayEnd,
+                    first: first,
+                    second: second
+                });
+            }
+        }
+    });
+}
+
+function getMachineAdjacentSuggestion(proc, machineProcs) {
+    const timeOption = document.querySelector('input[name="timeOption"]:checked').value;
+    const startHour = timeOption === '7:30' ? 7.5 : 7;
+    const showMore = document.getElementById('showMoreSuggestionsCheckbox').checked;
+    const maxMorning = showMore ? 3 : 2;
+    const maxAfternoon = showMore ? 3 : 1;
+
+    const duration = proc.end - proc.start;
+    const otherMachine = machineProcs.filter(p => p.rowIndex !== proc.rowIndex);
+    const sameOperator = allProcedures.filter(p =>
+        p.operator === proc.operator && p.date === proc.date && p.rowIndex !== proc.rowIndex);
+
+    // Khung giờ trống: máy không bị trùng VÀ người thực hiện không bị trùng
+    const findSlots = (from, to, max) => {
+        const slots = [];
+        for (let t = from; t + duration <= to && slots.length < max; t += 15 * 60) {
+            const e = t + duration;
+            const busyMachine = otherMachine.some(p => p.start < e && p.end > t);
+            const busyOperator = sameOperator.some(p =>
+                p.start < e && p.end + (p.procedureInfo?.buffer || 0) * 60 > t);
+            if (!busyMachine && !busyOperator) {
+                slots.push({ start: secondsToTimeStr(t), end: secondsToTimeStr(e) });
+            }
+        }
+        return slots;
+    };
+
+    const morning = findSlots(startHour * 3600, 11.5 * 3600, maxMorning);
+    const afternoon = findSlots(13.5 * 3600, 17 * 3600, maxAfternoon);
+
+    const parts = [];
+    if (morning.length) parts.push('<strong>Sáng:</strong><br>' + morning.map(s => `${s.start} - ${s.end}`).join('<br>'));
+    if (afternoon.length) parts.push('<strong>Chiều:</strong><br>' + afternoon.map(s => `${s.start} - ${s.end}`).join('<br>'));
+    return parts.length ? parts.join('<br>') : '<span class="no-suggestion">Không có khung giờ trống</span>';
+}
+
+function displayMachineAdjacent() {
+    const logDiv = document.getElementById('machineAdjacentLog');
+    const section = document.getElementById('machineAdjacentSection');
+    const select = document.getElementById('machineAdjacentSelect');
+
+    if (machineAdjacentLog.length === 0) {
+        logDiv.innerHTML = '<p>Không có ca nào trùng giờ đầu đuôi cùng máy</p>';
+        section.style.display = 'none';
+        return;
+    }
+
+    const clean = s => s.toString().replace(/,/g, '');
+
+    const current = select.value;
+    const operators = [...new Set(
+        machineAdjacentLog.flatMap(x => [x.first.operator, x.second.operator]).map(clean)
+    )];
+    select.innerHTML = '<option value="all">Tất cả</option>' +
+        operators.map(op => `<option value="${op}">${op}</option>`).join('');
+    select.value = operators.includes(current) ? current : 'all';
+    document.getElementById('machineAdjacentFilter').style.display = 'block';
+
+    const filtered = select.value === 'all'
+        ? machineAdjacentLog
+        : machineAdjacentLog.filter(x =>
+            clean(x.first.operator) === select.value || clean(x.second.operator) === select.value);
+
+    const showDoctor = document.getElementById('showDoctorCheckbox').checked;
+    const doctorStyle = showDoctor ? '' : 'display:none';
+
+    // ===== Gom nhóm: các ca nối đầu đuôi trên cùng máy (cùng/khác bệnh) vào 1 nhóm =====
+    const groupOf = new Map();   // rowIndex -> nhóm
+    const groups = [];
+    filtered.forEach(x => {
+        const ga = groupOf.get(x.first.rowIndex);
+        const gb = groupOf.get(x.second.rowIndex);
+        let g;
+        if (ga && gb && ga !== gb) {          // 2 nhóm nối nhau -> gộp lại
+            gb.procs.forEach(p => { ga.procs.set(p.rowIndex, p); groupOf.set(p.rowIndex, ga); });
+            gb.joinStart.forEach(r => ga.joinStart.add(r));
+            gb.joinEnd.forEach(r => ga.joinEnd.add(r));
+            gb.dead = true;
+            g = ga;
+        } else {
+            g = ga || gb;
+            if (!g) {
+                g = { machineCode: x.machineCode, date: x.date, procs: new Map(), joinStart: new Set(), joinEnd: new Set() };
+                groups.push(g);
+            }
+        }
+        [x.first, x.second].forEach(p => { g.procs.set(p.rowIndex, p); groupOf.set(p.rowIndex, g); });
+        g.joinEnd.add(x.first.rowIndex);      // giờ kết thúc = giờ nối
+        g.joinStart.add(x.second.rowIndex);   // giờ bắt đầu = giờ nối
+    });
+
+    let html = `
+    <table class="error-table">
+        <thead>
+            <tr>
+                <th><i class="fas fa-microchip fa-spin-continuous"></i> Máy</th>
+                <th><i class="fas fa-user fa-spin-continuous"></i> Tên BN</th>
+                <th><i class="fas fa-procedures fa-spin-continuous"></i> Thủ thuật</th>
+                <th><i class="far fa-clock fa-spin-continuous"></i> Thời gian</th>
+                <th class="doctor-column" style="${doctorStyle}"><i class="fas fa-user-md fa-spin-continuous"></i> Bác sỹ chỉ định</th>
+                <th><i class="fas fa-user-nurse fa-spin-continuous"></i> Người thực hiện</th>
+                <th><i class="far fa-clock fa-spin-continuous"></i> Gợi ý giờ</th>
+            </tr>
+        </thead>
+        <tbody>`;
+
+    groups.filter(g => !g.dead).forEach(g => {
+        const list = [...g.procs.values()].sort((a, b) => a.start - b.start || a.rowIndex - b.rowIndex);
+        const machineProcs = machineAdjacentGroups[`${g.machineCode}_${g.date}`] || list;
+        list.forEach((p, index) => {
+            const s = g.joinStart.has(p.rowIndex) ? `<b>${p.displayStart}</b>` : p.displayStart;
+            const e = g.joinEnd.has(p.rowIndex) ? `<b>${p.displayEnd}</b>` : p.displayEnd;
+            html += `
+            <tr class="error-row">
+                ${index === 0 ? `<td rowspan="${list.length}">${g.machineCode}</td>` : ''}
+                <td>${p.patientName} [<font color="red">${p.patientAge}</font>]<br/>${p.patientId}</td>
+                <td>${p.procedure}</td>
+                <td><center>${g.date}<br/>${s} → ${e}</center></td>
+                <td class="doctor-column" style="${doctorStyle}">${p.doctor || 'Không có'}</td>
+                <td>${clean(p.operator)}</td>
+                <td class="time-suggestion">${getMachineAdjacentSuggestion(p, machineProcs)}</td>
+            </tr>`;
+        });
+        html += `<tr><td colspan="${showDoctor ? 7 : 6}" class="group-separator"></td></tr>`;
+    });
+
+    html += `</tbody></table>`;
+    logDiv.innerHTML = html;
+    section.style.display = 'block';
+}
+
 function checkMissingMachineCodes(procedures, jsonData) {
     missingMachineLog = [];
     
@@ -3647,7 +4046,7 @@ document.getElementById('showHerbErrorDaysCheckbox').addEventListener('change', 
         .map(c => c.name);
     const SECTION_IDS = ['errorSection', 'resultSection', 'machineErrorSection', 'machineConflictSection',
         'missingMachineSection', 'dateMismatchSection', 'invalidDoctorSection',
-        'doctorProcedureMismatchSection', 'herbProcedureTable'];
+        'doctorProcedureMismatchSection', 'herbProcedureTable', 'adjacentSection', 'machineAdjacentSection'];
 
     const norm = s => (s || '').toLowerCase().normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd')
@@ -3999,6 +4398,7 @@ setTimeout(() => {
                     if (allProcedures.length > 0) {
                         generateTimeSuggestions(allProcedures);
                         filterByOperator();
+						                        displayAdjacentTimes();
                     }
                 });
             });
@@ -5633,6 +6033,8 @@ document.getElementById('showDoctorCheckbox').addEventListener('change', functio
     if (machineConflictLog.length > 0) displayMachineConflicts();
     if (missingMachineLog.length > 0) displayMissingMachineErrors();
 	if (dateMismatchLog.length > 0) displayDateMismatchErrors();
+	if (adjacentLog.length > 0) displayAdjacentTimes();
+		if (machineAdjacentLog.length > 0) displayMachineAdjacent();
 });
 // ==== F9 → Tự động đăng nhập doctor ====
 document.addEventListener('keydown', function(e) {
